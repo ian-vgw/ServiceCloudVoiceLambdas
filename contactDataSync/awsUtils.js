@@ -30,13 +30,21 @@ async function getTranscript(clObject, contactIdRelatedRecordMap) {
     },
   });
   const connectedToAgentMillis = new Date(connectedToAgentTimestamp).getTime();
+  // The recording can run a few seconds past DisconnectTimestamp, and Salesforce rejects entries dated after the
+  // conversation ends. Keep every entry before the disconnect, 1 ms apart so the last ones stay in order.
+  const disconnectTimestamp = describeContactResponse.Contact.DisconnectTimestamp;
+  const disconnectMillis = disconnectTimestamp
+    ? new Date(disconnectTimestamp).getTime()
+    : Infinity;
   const conversationEntries = [];
   const transcripts = clObject.Transcript;
   for (let i = 0; i < transcripts.length; i++) {
     const transcript = transcripts[i];
     const id = transcript.Id;
-    const clientSentTimestamp =
-      connectedToAgentMillis + Number(transcript.BeginOffsetMillis);
+    const clientSentTimestamp = Math.min(
+      connectedToAgentMillis + Number(transcript.BeginOffsetMillis),
+      disconnectMillis - (transcripts.length - i)
+    );
     const subject =
       clObject.CustomerMetadata.ContactId +
       participantMap[transcript.ParticipantId];

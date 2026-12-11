@@ -43,6 +43,45 @@ describe('awsUtils', () => {
       agentConnected + 6000,
     ]);
   });
+  it('getTranscript keeps the last entries before the disconnect, in order, when the recording runs past it', async () => {
+    const agentConnected = Date.parse('2026-10-29T00:52:53.300Z');
+    const disconnect = Date.parse('2026-10-29T00:55:50.000Z');
+    connect.describeContact.mockReturnValueOnce(describedContact({
+      InitiationTimestamp: '2026-10-29T00:52:28.700Z',
+      DisconnectTimestamp: new Date(disconnect).toISOString(),
+      AgentInfo: { ConnectedToAgentTimestamp: new Date(agentConnected).toISOString() },
+    }));
+    // The last three offsets fall after the disconnect (00:55:50.800, 00:55:52.700, 00:55:53.800)
+    const offsets = [10000, 175000, 177500, 179400, 180500];
+    const clObject = {
+      CustomerMetadata: { ContactId: 'cid', InstanceId: 'iid' },
+      Transcript: offsets.map((BeginOffsetMillis, i) => ({ Id: `t${i}`, BeginOffsetMillis, ParticipantId: 'AGENT', Content: 'hello' })),
+    };
+
+    const result = await awsUtils.getTranscript(clObject, { cid: ['rec'] });
+    const timestamps = result.map((entry) => entry.payload.clientSentTimestamp);
+
+    // Entries inside the call keep their exact time
+    expect(timestamps.slice(0, 2)).toEqual([agentConnected + 10000, agentConnected + 175000]);
+    // Entries after the disconnect are moved to just before it, 1 ms apart
+    expect(timestamps.slice(2)).toEqual([disconnect - 3, disconnect - 2, disconnect - 1]);
+    expect([...timestamps].sort((a, b) => a - b)).toEqual(timestamps);
+  });
+  it('getTranscript leaves every entry alone when the contact has no disconnect time', async () => {
+    const agentConnected = Date.parse('2026-10-29T00:52:53.300Z');
+    connect.describeContact.mockReturnValueOnce(describedContact({
+      InitiationTimestamp: '2026-10-29T00:52:28.700Z',
+      AgentInfo: { ConnectedToAgentTimestamp: new Date(agentConnected).toISOString() },
+    }));
+    const clObject = {
+      CustomerMetadata: { ContactId: 'cid', InstanceId: 'iid' },
+      Transcript: [{ Id: 't0', BeginOffsetMillis: 180500, ParticipantId: 'AGENT', Content: 'hello' }],
+    };
+
+    const result = await awsUtils.getTranscript(clObject, { cid: ['rec'] });
+
+    expect(result[0].payload.clientSentTimestamp).toBe(agentConnected + 180500);
+  });
   it.each([
     ['answered just after midnight UTC', '2026-10-28T23:59:30.000Z', '2026-10-29T00:00:10.000Z'],
     ['answered late in the UTC day', '2026-10-29T16:29:00.000Z', '2026-10-29T16:30:00.000Z'],
